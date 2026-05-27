@@ -55,17 +55,23 @@ class LocationService : Service() {
     private fun onLocationChanged(location: Location) {
         LocationState.userLocation = LatLng(location.latitude, location.longitude)
 
-        if (LocationState.autoShareEnabled && LocationState.partnerNumber.isNotBlank()) {
-            try {
-                val prefs = getSharedPreferences("localizador", Context.MODE_PRIVATE)
-                val myNumber = prefs.getString("my_number", "") ?: ""
-                val passphrase = SmsCodec.resolvePassphrase(myNumber, LocationState.partnerNumber)
-                val sms = SmsCodec.encode(location.latitude, location.longitude, null, passphrase)
-                if (sms.isNotBlank()) {
-                    @Suppress("DEPRECATION")
-                    SmsManager.getDefault().sendTextMessage(LocationState.partnerNumber, null, sms, null, null)
-                }
-            } catch (_: Exception) {}
+        if (LocationState.autoShareEnabled) {
+            val prefs = getSharedPreferences("localizador", Context.MODE_PRIVATE)
+            val myNumber = prefs.getString("my_number", "") ?: ""
+            val targets = if (LocationState.selectedContactNumber != null)
+                listOfNotNull(LocationState.selectedContactNumber)
+            else
+                LocationState.contacts.keys.toList()
+            for (num in targets) {
+                try {
+                    val passphrase = SmsCodec.resolvePassphrase(myNumber, num)
+                    val sms = SmsCodec.encode(location.latitude, location.longitude, null, passphrase)
+                    if (sms.isNotBlank()) {
+                        @Suppress("DEPRECATION")
+                        SmsManager.getDefault().sendTextMessage(num, null, sms, null, null)
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 

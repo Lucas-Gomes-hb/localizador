@@ -27,26 +27,30 @@ class SmsReceiver : BroadcastReceiver() {
 
         val prefs = context.getSharedPreferences("localizador", Context.MODE_PRIVATE)
         val myNumber = prefs.getString("my_number", "") ?: ""
-        val partnerNumber = prefs.getString("partner_number", "") ?: ""
-        val passphrase = SmsCodec.resolvePassphrase(myNumber, partnerNumber)
 
         for (message in messages) {
             val body = message.messageBody ?: continue
             if (!SmsCodec.isOurs(body)) continue
 
+            val sender = message.originatingAddress ?: continue
+            val partnerNumber = sender
+            val passphrase = SmsCodec.resolvePassphrase(myNumber, partnerNumber)
+
             val decoded = SmsCodec.decode(body, passphrase)
                 ?: SmsCodec.decode(body, null)
             if (decoded == null) continue
 
-            Log.d("SmsReceiver", "Recebido: lat=${decoded.lat} lng=${decoded.lng} msg=${decoded.message}")
+            Log.d("SmsReceiver", "De $sender: lat=${decoded.lat} lng=${decoded.lng} msg=${decoded.message}")
+
+            val contact = LocationState.getOrCreateContact(sender)
 
             if (decoded.lat != null && decoded.lng != null) {
-                LocationState.partnerLocation = LatLng(decoded.lat, decoded.lng)
-                LocationState.partnerLocationTime = System.currentTimeMillis()
+                contact.lastLocation = LatLng(decoded.lat, decoded.lng)
+                contact.lastLocationTime = System.currentTimeMillis()
             }
-            LocationState.partnerMessage = decoded.message
+            contact.lastMessage = decoded.message
 
-            LocationState.chatMessages.add(
+            contact.messages.add(
                 ChatMessage(
                     direction = ChatMessage.Direction.RECEIVED,
                     text = decoded.message,
@@ -54,6 +58,11 @@ class SmsReceiver : BroadcastReceiver() {
                     lng = decoded.lng
                 )
             )
+
+            LocationState.partnerMessage = decoded.message
+            if (LocationState.selectedContactNumber == null) {
+                LocationState.selectedContactNumber = sender
+            }
 
             val channelId = "localizador_chat"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -70,7 +79,7 @@ class SmsReceiver : BroadcastReceiver() {
             }
             val notification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("Localizador")
+                .setContentTitle("Localizador - $sender")
                 .setContentText(notifBody)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(notifBody))
                 .setAutoCancel(true)

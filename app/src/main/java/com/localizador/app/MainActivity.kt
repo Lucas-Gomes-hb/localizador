@@ -15,13 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,14 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.LocationOff
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,7 +43,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,12 +53,20 @@ import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
 import com.google.maps.android.compose.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
 
-enum class AppScreen { MAP, CHAT }
+enum class AppScreen { MAP, CONTACTS }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -145,31 +142,27 @@ private fun ColorRow(selected: Color, onSelect: (Color) -> Unit) {
 @Composable
 fun ConfigDialog(
     myEmoji: String, myColor: Color,
-    partnerEmoji: String, partnerColor: Color,
     myNumber: String,
-    onSave: (String, Color, String, Color, String) -> Unit,
+    onSave: (String, Color, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var lMe by remember { mutableStateOf(myEmoji) }
     var lMC by remember { mutableStateOf(myColor) }
-    var lPe by remember { mutableStateOf(partnerEmoji) }
-    var lPC by remember { mutableStateOf(partnerColor) }
     var lNum by remember { mutableStateOf(myNumber) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Configurar", fontWeight = FontWeight.Bold) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("Seu marcador", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.secondary)
                 Text("Ícone", style = MaterialTheme.typography.labelMedium); EmojiRow(lMe, lMC) { lMe = it }
                 Text("Cor", style = MaterialTheme.typography.labelMedium); ColorRow(lMC) { lMC = it }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                Text("Marcador do(a) parceiro(a)", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.secondary)
-                Text("Ícone", style = MaterialTheme.typography.labelMedium); EmojiRow(lPe, lPC) { lPe = it }
-                Text("Cor", style = MaterialTheme.typography.labelMedium); ColorRow(lPC) { lPC = it }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text("Seu número", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.secondary)
-                Text("Usado para derivar a chave de criptografia automaticamente", style = MaterialTheme.typography.labelMedium)
                 OutlinedTextField(
                     value = lNum,
                     onValueChange = { lNum = it },
@@ -178,24 +171,30 @@ fun ConfigDialog(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
-                if (lNum.isNotBlank()) {
-                    Text("Chave derivada dos dois números — SMS sempre criptografados",
-                        style = MaterialTheme.typography.labelSmall, color = Color(0xFF2E7D32))
-                } else {
-                    Text("Informe seu número para ativar a criptografia",
-                        style = MaterialTheme.typography.labelSmall, color = Color(0xFFE65100))
-                }
             }
         },
-        confirmButton = { Button(onClick = { onSave(lMe, lMC, lPe, lPC, lNum) }) { Text("Salvar") } },
+        confirmButton = { Button(onClick = { onSave(lMe, lMC, lNum) }) { Text("Salvar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 }
 
 @Composable
-private fun MessageNotification(partnerMessage: String?, partnerEmoji: String, partnerColorInt: Int) {
+private fun IncomingNotification(
+    message: String?,
+    contact: Contact?,
+    autoDismissMs: Long = 5000L,
+    onDismiss: () -> Unit,
+    onTap: () -> Unit
+) {
+    LaunchedEffect(message) {
+        if (!message.isNullOrBlank()) {
+            delay(autoDismissMs)
+            onDismiss()
+        }
+    }
+
     AnimatedVisibility(
-        visible = !partnerMessage.isNullOrBlank(),
+        visible = !message.isNullOrBlank() && contact != null,
         enter = slideInVertically { -it } + fadeIn(),
         exit = slideOutVertically { -it } + fadeOut()
     ) {
@@ -203,7 +202,7 @@ private fun MessageNotification(partnerMessage: String?, partnerEmoji: String, p
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A)),
             elevation = CardDefaults.cardElevation(10.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onTap)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -211,12 +210,12 @@ private fun MessageNotification(partnerMessage: String?, partnerEmoji: String, p
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
-                    modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(partnerColorInt)),
+                    modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(contact?.colorArgb ?: 0xFF1565C0.toInt())),
                     contentAlignment = Alignment.Center
-                ) { Text(partnerEmoji, fontSize = 16.sp) }
+                ) { Text(contact?.emoji ?: "📍", fontSize = 16.sp) }
                 Column {
-                    Text("Parceiro(a)", fontSize = 11.sp, color = Color(0xFF999999))
-                    Text(partnerMessage ?: "", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(contact?.number ?: "", fontSize = 11.sp, color = Color(0xFF999999))
+                    Text(message ?: "", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
                 }
             }
         }
@@ -226,14 +225,12 @@ private fun MessageNotification(partnerMessage: String?, partnerEmoji: String, p
 @Composable
 private fun ChatBubble(
     message: ChatMessage,
-    partnerEmoji: String, partnerColorInt: Int,
-    myEmoji: String, myColorInt: Int
+    isSent: Boolean,
+    emoji: String,
+    emojiColor: Color
 ) {
-    val isSent = message.direction == ChatMessage.Direction.SENT
     val bubbleColor = if (isSent) Color(0xFF1A1A1A) else Color(0xFFF0F0F0)
     val textColor = if (isSent) Color.White else Color(0xFF1A1A1A)
-    val emoji = if (isSent) myEmoji else partnerEmoji
-    val emojiColor = if (isSent) Color(myColorInt) else Color(partnerColorInt)
     val sdf = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val time = sdf.format(Date(message.timestamp))
 
@@ -291,24 +288,273 @@ private fun ChatBubble(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatScreen(
-    padding: PaddingValues,
-    messages: List<ChatMessage>,
-    partnerEmoji: String, partnerColorInt: Int,
-    myEmoji: String, myColorInt: Int,
+private fun QuickMessageSheet(
+    contacts: List<Contact>,
+    selectedContactNumber: String?,
     hasLocation: Boolean,
-    onSend: (text: String, includeLocation: Boolean) -> Unit
+    onSend: (text: String, includeLocation: Boolean, targetNumber: String) -> Unit,
+    onClose: () -> Unit
+) {
+    var inputText by remember { mutableStateOf("") }
+    var attachLocation by remember { mutableStateOf(false) }
+    var selectedNum by remember { mutableStateOf(selectedContactNumber ?: contacts.firstOrNull()?.number ?: "") }
+    var showPicker by remember { mutableStateOf(false) }
+    val currentContact = contacts.find { it.number == selectedNum }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 24.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                .clickable { showPicker = true },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val cc = currentContact
+            if (cc != null) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(cc.colorArgb)),
+                    contentAlignment = Alignment.Center) { Text(cc.emoji, fontSize = 14.sp) }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Enviar para:", fontSize = 11.sp, color = Color(0xFF888888))
+                Text(currentContact?.number ?: "Selecione um contato", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (contacts.size > 1) {
+                Icon(Icons.Default.UnfoldMore, null, tint = Color(0xFF888888), modifier = Modifier.size(18.dp))
+            }
+        }
+
+        if (showPicker && contacts.size > 1) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F5F5))
+            ) {
+                Column {
+                    contacts.forEach { c ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedNum = c.number; showPicker = false }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(Modifier.size(26.dp).clip(CircleShape).background(Color(c.colorArgb)),
+                                contentAlignment = Alignment.Center) { Text(c.emoji, fontSize = 12.sp) }
+                            Text(c.number, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (c.number == selectedNum) {
+                                Icon(Icons.Default.Check, null, tint = Color(0xFF1A1A1A), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconToggleButton(
+                checked = attachLocation,
+                onCheckedChange = { attachLocation = it && hasLocation }
+            ) {
+                Icon(
+                    if (attachLocation) Icons.Default.LocationOn else Icons.Default.LocationOff,
+                    contentDescription = "Localização",
+                    tint = if (attachLocation) Color(0xFF1565C0) else Color(0xFFAAAAAA)
+                )
+            }
+
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Mensagem...") },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp)
+            )
+
+            val canSend = (inputText.isNotBlank() || attachLocation) && selectedNum.isNotBlank()
+            Box(
+                modifier = Modifier.size(44.dp).clip(CircleShape)
+                    .background(if (canSend) Color(0xFF1A1A1A) else Color(0xFFDDDDDD))
+                    .clickable(enabled = canSend) {
+                        onSend(inputText.trim(), attachLocation, selectedNum)
+                        inputText = ""
+                        attachLocation = false
+                        onClose()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactListItem(
+    contact: Contact,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val lastMsg = contact.messages.lastOrNull()
+    val timeStr = if (lastMsg != null) {
+        SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(lastMsg.timestamp))
+    } else ""
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) Color(0xFFF5F5F5) else Color.White
+        ),
+        elevation = CardDefaults.cardElevation(0.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(contact.colorArgb)),
+                contentAlignment = Alignment.Center
+            ) { Text(contact.emoji, fontSize = 22.sp) }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(contact.number, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (lastMsg != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (lastMsg.direction == ChatMessage.Direction.SENT) "Você: " else "→ " +
+                            (lastMsg.text ?: "📍 Localização"),
+                        fontSize = 12.sp, color = Color(0xFF888888), maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Spacer(Modifier.height(2.dp))
+                    Text("Nenhuma mensagem ainda", fontSize = 12.sp, color = Color(0xFFCCCCCC))
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                if (timeStr.isNotEmpty()) {
+                    Text(timeStr, fontSize = 10.sp, color = Color(0xFFAAAAAA))
+                }
+                if (contact.lastLocation != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Icon(Icons.Default.LocationOn, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactListScreen(
+    contacts: List<Contact>,
+    selectedNumber: String?,
+    padding: PaddingValues,
+    onSelectContact: (String) -> Unit,
+    onAddClick: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.White).padding(padding)) {
+        if (contacts.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Person, null, tint = Color(0xFFDDDDDD), modifier = Modifier.size(48.dp))
+                    Text("Nenhum contato", color = Color(0xFFAAAAAA), fontSize = 16.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = onAddClick) {
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Adicionar contato")
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(contacts) { contact ->
+                    ContactListItem(
+                        contact = contact,
+                        isSelected = contact.number == selectedNumber,
+                        onClick = { onSelectContact(contact.number) }
+                    )
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                OutlinedButton(onClick = onAddClick, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Adicionar contato")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatDetailScreen(
+    messages: List<ChatMessage>,
+    contact: Contact?,
+    padding: PaddingValues,
+    hasLocation: Boolean,
+    onSend: (text: String, includeLocation: Boolean) -> Unit,
+    onBack: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
     var attachLocation by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.White).padding(padding)) {
+        if (contact != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color(0xFF1A1A1A))
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(contact.colorArgb)),
+                    contentAlignment = Alignment.Center
+                ) { Text(contact.emoji, fontSize = 16.sp) }
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(contact.number, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    if (contact.lastLocation != null) {
+                        Text("📍 Online", fontSize = 11.sp, color = Color(0xFF4CAF50))
+                    }
+                }
+            }
+            HorizontalDivider()
+        }
+
         if (messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Nenhuma mensagem ainda", color = Color(0xFFAAAAAA))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Chat, null, tint = Color(0xFFDDDDDD), modifier = Modifier.size(40.dp))
+                    Text("Nenhuma mensagem ainda", color = Color(0xFFAAAAAA))
+                }
             }
         } else {
+            val contactEmoji = contact?.emoji ?: "📍"
+            val contactColor = Color(contact?.colorArgb ?: 0xFF1565C0.toInt())
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 reverseLayout = true,
@@ -316,7 +562,13 @@ private fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(messages.reversed()) { msg ->
-                    ChatBubble(msg, partnerEmoji, partnerColorInt, myEmoji, myColorInt)
+                    val isSent = msg.direction == ChatMessage.Direction.SENT
+                    ChatBubble(
+                        message = msg,
+                        isSent = isSent,
+                        emoji = if (isSent) "👤" else contactEmoji,
+                        emojiColor = if (isSent) Color(0xFF1A1A1A) else contactColor
+                    )
                 }
             }
         }
@@ -369,216 +621,197 @@ private fun ChatScreen(
     }
 }
 
+private suspend fun fetchOsrmRoute(start: LatLng, end: LatLng): List<LatLng> = withContext(Dispatchers.IO) {
+    try {
+        val urlStr = "https://router.project-osrm.org/route/v1/driving/" +
+                "${start.longitude},${start.latitude};${end.longitude},${end.latitude}" +
+                "?geometries=geojson&overview=full"
+        val url = URL(urlStr)
+        val conn = url.openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        val reader = BufferedReader(InputStreamReader(conn.inputStream))
+        val response = reader.readText()
+        reader.close()
+
+        val json = JSONObject(response)
+        val routes = json.getJSONArray("routes")
+        if (routes.length() == 0) return@withContext emptyList()
+        val geometry = routes.getJSONObject(0).getJSONObject("geometry")
+        val coords = geometry.getJSONArray("coordinates")
+        val points = mutableListOf<LatLng>()
+        for (i in 0 until coords.length()) {
+            val pair = coords.getJSONArray(i)
+            points.add(LatLng(pair.getDouble(1), pair.getDouble(0)))
+        }
+        points
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MapContent(
+fun MapContent(
     padding: PaddingValues,
     userLocation: LatLng,
-    partnerLocation: LatLng?,
-    partnerMessage: String?,
-    partnerEmoji: String, partnerColorInt: Int,
-    myEmoji: String, myColorInt: Int,
-    partnerNumber: String,
-    onPartnerNumberChange: (String) -> Unit,
-    onSendLocation: (message: String) -> Unit,
-    onOpenMaps: () -> Unit
+    contacts: List<Contact>,
+    selectedContactNumber: String?,
+    incomingMessage: String?,
+    onDismissMessage: () -> Unit,
+    onSendViaSheet: (text: String, includeLocation: Boolean, targetNumber: String) -> Unit
 ) {
     val hasUserLocation = userLocation.latitude != 0.0 || userLocation.longitude != 0.0
-    var myMessage by remember { mutableStateOf("") }
-    var autoShare by remember { mutableStateOf(false) }
-    var showNumberEdit by remember { mutableStateOf(false) }
+    var mapLoaded by remember { mutableStateOf(false) }
+    val cameraPositionState = rememberCameraPositionState()
+    var showSheet by remember { mutableStateOf(false) }
+    var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-        Box(modifier = Modifier.weight(1f)) {
-            var mapLoaded by remember { mutableStateOf(false) }
-            val cameraPositionState = rememberCameraPositionState()
-            val hasBoth = hasUserLocation && partnerLocation != null
+    val selectedContact = selectedContactNumber?.let { num ->
+        contacts.find { it.number == num }
+    }
+    val partnerLoc = selectedContact?.lastLocation
+    val hasBoth = hasUserLocation && partnerLoc != null
 
-            val myMarkerIcon: BitmapDescriptor? = remember(myEmoji, myColorInt, mapLoaded) {
-                if (!mapLoaded) null else createMarkerBitmap(myEmoji, Color(myColorInt))
-            }
-            val partnerMarkerIcon: BitmapDescriptor? = remember(partnerEmoji, partnerColorInt, mapLoaded) {
-                if (!mapLoaded) null else createMarkerBitmap(partnerEmoji, Color(partnerColorInt))
-            }
+    val myMarkerIcon: BitmapDescriptor? = remember(mapLoaded) {
+        if (!mapLoaded) null else createMarkerBitmap("📍", Color(0xFF1A1A1A))
+    }
 
-            LaunchedEffect(userLocation, partnerLocation) {
-                if (hasBoth) {
-                    cameraPositionState.animate(CameraUpdateFactory.newLatLngBounds(
-                        LatLngBounds.Builder().include(userLocation).include(partnerLocation!!).build(), 140
-                    ))
-                } else if (hasUserLocation) {
-                    cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(userLocation, 16f))
-                }
-            }
+    LaunchedEffect(userLocation, partnerLoc) {
+        if (hasBoth) {
+            cameraPositionState.animate(CameraUpdateFactory.newLatLngBounds(
+                LatLngBounds.Builder().include(userLocation).include(partnerLoc!!).build(), 140
+            ))
+        } else if (hasUserLocation) {
+            cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(userLocation, 16f))
+        }
+    }
 
-            GoogleMap(
-                modifier = Modifier.fillMaxSize(),
-                cameraPositionState = cameraPositionState,
-                onMapLoaded = { mapLoaded = true }
-            ) {
-                if (hasUserLocation) Marker(
+    LaunchedEffect(userLocation, partnerLoc) {
+        if (hasBoth && partnerLoc != null) {
+            routePoints = fetchOsrmRoute(userLocation, partnerLoc)
+        }
+    }
+
+    val hasIncoming = !incomingMessage.isNullOrBlank() && selectedContact != null
+    val mapContext = LocalContext.current
+
+    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        GoogleMap(
+            modifier = Modifier.fillMaxSize(),
+            cameraPositionState = cameraPositionState,
+            onMapLoaded = { mapLoaded = true }
+        ) {
+            if (hasUserLocation) {
+                Marker(
                     state = remember(userLocation) { MarkerState(userLocation) },
-                    title = "Você", snippet = "Minha localização", icon = myMarkerIcon
+                    title = "Você",
+                    snippet = "Minha localização",
+                    icon = myMarkerIcon
                 )
-                partnerLocation?.let { loc ->
-                    Marker(
-                        state = remember(loc) { MarkerState(loc) },
-                        title = "Parceiro(a)", snippet = "Última localização recebida", icon = partnerMarkerIcon
-                    )
-                }
-                if (hasBoth) Polyline(points = listOf(userLocation, partnerLocation!!), color = AppRed, width = 6f)
             }
+            contacts.forEach { c ->
+                val loc = c.lastLocation ?: return@forEach
+                val isSelected = c.number == selectedContactNumber
+                val icon = remember(c.emoji, c.colorArgb, mapLoaded) {
+                    if (!mapLoaded) null else createMarkerBitmap(c.emoji, Color(c.colorArgb))
+                }
+                Marker(
+                    state = remember(loc, c.number) { MarkerState(loc) },
+                    title = c.number,
+                    snippet = "Última localização recebida",
+                    icon = icon,
+                    zIndex = if (isSelected) 2f else 1f
+                )
+            }
+            if (routePoints.size >= 2) {
+                Polyline(points = routePoints, color = Color(0xFF1A1A1A), width = 5f)
+            } else if (hasBoth && partnerLoc != null) {
+                Polyline(points = listOf(userLocation, partnerLoc), color = Color(0xFF1A1A1A), width = 5f)
+            }
+        }
 
+        if (hasIncoming) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 12.dp, start = 16.dp, end = 16.dp)
                     .fillMaxWidth()
             ) {
-                MessageNotification(partnerMessage, partnerEmoji, partnerColorInt)
+                IncomingNotification(
+                    message = incomingMessage,
+                    contact = selectedContact,
+                    onDismiss = onDismissMessage,
+                    onTap = { showSheet = true }
+                )
             }
+        }
 
-            if (hasBoth) {
-                val pLoc = partnerLocation!!
-                val distKm = haversineKm(userLocation.latitude, userLocation.longitude, pLoc.latitude, pLoc.longitude)
-                val distText = if (distKm < 1.0) "${(distKm * 1000).toInt()}m" else String.format("%.1fkm", distKm)
-                val walkMin = (distKm / 5.0 * 60).toInt()
-                val driveMin = (distKm / 40.0 * 60).toInt()
+        if (hasBoth && partnerLoc != null) {
+            val pLoc = partnerLoc
+            val distKm = haversineKm(userLocation.latitude, userLocation.longitude, pLoc.latitude, pLoc.longitude)
+            val distText = if (distKm < 1.0) "${(distKm * 1000).toInt()}m" else String.format("%.1fkm", distKm)
+            val walkMin = (distKm / 5.0 * 60).toInt()
+            val driveMin = (distKm / 40.0 * 60).toInt()
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 14.dp)
-                        .shadow(6.dp, RoundedCornerShape(24.dp))
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color.White)
-                        .clickable(onClick = onOpenMaps)
-                        .padding(horizontal = 20.dp, vertical = 11.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("📍 $distText", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF1A1A1A))
-                        Box(modifier = Modifier.size(width = 1.dp, height = 16.dp).background(Color(0xFFDDDDDD)))
-                        Text("🚶 ${walkMin}min", fontSize = 13.sp, color = Color(0xFF666666))
-                        Box(modifier = Modifier.size(width = 1.dp, height = 16.dp).background(Color(0xFFDDDDDD)))
-                        Text("🚗 ${driveMin}min", fontSize = 13.sp, color = Color(0xFF666666))
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 90.dp)
+                    .shadow(8.dp, RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color.White)
+                    .clickable {
+                        val uri = Uri.parse("https://www.google.com/maps/dir/${userLocation.latitude},${userLocation.longitude}/${pLoc.latitude},${pLoc.longitude}")
+                        mapContext.startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
                     }
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(selectedContact.emoji, fontSize = 16.sp)
+                    Text(distText, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1A1A1A))
+                    Box(Modifier.size(width = 1.dp, height = 14.dp).background(Color(0xFFDDDDDD)))
+                    Text("🚶 ${walkMin}min", fontSize = 13.sp, color = Color(0xFF666666))
+                    Box(Modifier.size(width = 1.dp, height = 14.dp).background(Color(0xFFDDDDDD)))
+                    Text("🚗 ${driveMin}min", fontSize = 13.sp, color = Color(0xFF666666))
                 }
             }
         }
 
-        Column(
+        FloatingActionButton(
+            onClick = { showSheet = true },
             modifier = Modifier
-                .fillMaxWidth()
-                .shadow(elevation = 16.dp, shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp))
-                .background(Color.White)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 24.dp)
+                .size(56.dp),
+            containerColor = Color(0xFF1A1A1A),
+            contentColor = Color.White,
+            shape = CircleShape,
+            elevation = FloatingActionButtonDefaults.elevation(8.dp)
         ) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(width = 40.dp, height = 4.dp).clip(CircleShape).background(Color(0xFFE0E0E0)))
-            }
+            Icon(Icons.AutoMirrored.Filled.Chat, null, modifier = Modifier.size(24.dp))
+        }
+    }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFFF5F5F5))
-                    .clickable { showNumberEdit = !showNumberEdit }
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Phone, null, tint = Color(0xFF888888), modifier = Modifier.size(17.dp))
-                    Text(
-                        if (partnerNumber.isBlank()) "Adicionar número do parceiro" else partnerNumber,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (partnerNumber.isBlank()) Color(0xFFAAAAAA) else Color(0xFF1A1A1A),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(Icons.Default.Edit, null, tint = Color(0xFFAAAAAA), modifier = Modifier.size(15.dp))
-            }
-
-            AnimatedVisibility(visible = showNumberEdit, enter = expandVertically(), exit = shrinkVertically()) {
-                OutlinedTextField(
-                    value = partnerNumber,
-                    onValueChange = onPartnerNumberChange,
-                    label = { Text("Número (ex: +5511999999999)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFF5F5F5))
-                        .padding(horizontal = 14.dp, vertical = 2.dp)
-                ) {
-                    androidx.compose.material3.TextField(
-                        value = myMessage,
-                        onValueChange = { myMessage = it },
-                        placeholder = { Text("Escreva uma mensagem...", color = Color(0xFFAAAAAA)) },
-                        singleLine = true,
-                        colors = TextFieldDefaults.colors(
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                val canSend = hasUserLocation && partnerNumber.isNotBlank()
-                Box(
-                    modifier = Modifier
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend) Color(0xFF1A1A1A) else Color(0xFFDDDDDD))
-                        .clickable(enabled = canSend) { onSendLocation(myMessage); myMessage = "" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Switch(
-                        checked = autoShare,
-                        onCheckedChange = { autoShare = it; LocationState.autoShareEnabled = it },
-                        modifier = Modifier.height(24.dp)
-                    )
-                    Text("Auto", style = MaterialTheme.typography.bodySmall, color = Color(0xFF888888))
-                }
-                Text(
-                    if (hasUserLocation) "${String.format("%.4f", userLocation.latitude)}, ${String.format("%.4f", userLocation.longitude)}"
-                    else "Aguardando GPS...",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFAAAAAA),
-                    textAlign = TextAlign.End
-                )
-            }
+    if (showSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSheet = false },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            QuickMessageSheet(
+                contacts = contacts,
+                selectedContactNumber = selectedContactNumber,
+                hasLocation = hasUserLocation,
+                onSend = { text, includeLocation, target ->
+                    onSendViaSheet(text, includeLocation, target)
+                    showSheet = false
+                },
+                onClose = { showSheet = false }
+            )
         }
     }
 }
@@ -595,21 +828,23 @@ fun MainScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("localizador", Context.MODE_PRIVATE) }
 
-    var partnerNumber by remember { mutableStateOf(prefs.getString("partner_number", "") ?: "") }
     var showConfig by remember { mutableStateOf(false) }
-
     var myEmoji by remember { mutableStateOf(prefs.getString("my_emoji", "📍") ?: "📍") }
     var myColorInt by remember { mutableStateOf(prefs.getInt("my_color", Color(0xFF1565C0).toArgb())) }
-    var partnerEmoji by remember { mutableStateOf(prefs.getString("partner_emoji", "❤️") ?: "❤️") }
-    var partnerColorInt by remember { mutableStateOf(prefs.getInt("partner_color", Color(0xFFD63B2F).toArgb())) }
-
     var currentScreen by remember { mutableStateOf(AppScreen.MAP) }
     var myNumber by remember { mutableStateOf(prefs.getString("my_number", "") ?: "") }
     var chatMessages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var partnerMessage by remember { mutableStateOf<String?>(null) }
+    var showAddContact by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ -> }
     val smsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
+    var selectedContactNumber by remember { mutableStateOf<String?>(null) }
+
+    var chattingWith by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -629,56 +864,135 @@ fun MainScreen() {
         ))
         if (noSms) smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
         ContextCompat.startForegroundService(context, Intent(context, LocationService::class.java))
-        val saved = prefs.getString("partner_number", "") ?: ""
-        partnerNumber = saved; LocationState.partnerNumber = saved
         myNumber = prefs.getString("my_number", "") ?: ""
         LocationState.myNumber = myNumber
+
+        val savedContacts = prefs.getString("saved_contacts", "") ?: ""
+        if (savedContacts.isNotBlank()) {
+            savedContacts.split("|").forEach { entry ->
+                val parts = entry.split(",")
+                if (parts.size >= 3) {
+                    val num = parts[0]
+                    if (num.isNotBlank()) {
+                        val c = LocationState.getOrCreateContact(num)
+                        c.emoji = parts[1].ifBlank { "📍" }
+                        c.colorArgb = parts[2].toIntOrNull() ?: 0xFF1565C0.toInt()
+                    }
+                }
+            }
+        }
+        val oldPartner = prefs.getString("partner_number", "") ?: ""
+        if (oldPartner.isNotBlank() && !LocationState.contacts.containsKey(oldPartner)) {
+            val c = LocationState.getOrCreateContact(oldPartner)
+            c.emoji = prefs.getString("partner_emoji", "❤️") ?: "❤️"
+            c.colorArgb = prefs.getInt("partner_color", 0xFFD63B2F.toInt())
+        }
+
+        if (LocationState.contacts.isNotEmpty()) {
+            selectedContactNumber = LocationState.contacts.keys.first()
+            LocationState.selectedContactNumber = selectedContactNumber
+        }
+        val data = LocationState.contacts.values.joinToString("|") { c ->
+            "${c.number},${c.emoji},${c.colorArgb}"
+        }
+        prefs.edit().putString("saved_contacts", data).apply()
     }
 
     var userLocation by remember { mutableStateOf(LatLng(0.0, 0.0)) }
     var partnerLocation by remember { mutableStateOf<LatLng?>(null) }
-    var partnerMessage by remember { mutableStateOf<String?>(null) }
 
-    fun sendSms(text: String?, lat: Double?, lng: Double?) {
-        if (partnerNumber.isBlank()) return
-        val passphrase = SmsCodec.resolvePassphrase(myNumber, partnerNumber)
+    fun sendSms(text: String?, lat: Double?, lng: Double?, targetNumber: String) {
+        if (targetNumber.isBlank()) return
+        val passphrase = SmsCodec.resolvePassphrase(myNumber, targetNumber)
         val sms = SmsCodec.encode(lat, lng, text, passphrase)
         if (sms.isBlank()) return
         @Suppress("DEPRECATION")
-        SmsManager.getDefault().sendTextMessage(partnerNumber, null, sms, null, null)
-        LocationState.chatMessages.add(ChatMessage(
+        SmsManager.getDefault().sendTextMessage(targetNumber, null, sms, null, null)
+        val contact = LocationState.getOrCreateContact(targetNumber)
+        contact.messages.add(ChatMessage(
             direction = ChatMessage.Direction.SENT,
             text = text, lat = lat, lng = lng
         ))
     }
 
+    fun saveContactsPrefs() {
+        val data = LocationState.contacts.values.joinToString("|") { c ->
+            "${c.number},${c.emoji},${c.colorArgb}"
+        }
+        prefs.edit().putString("saved_contacts", data).apply()
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             LocationState.userLocation?.let { userLocation = it }
-            LocationState.partnerLocation?.let { partnerLocation = it }
+            val selNum = selectedContactNumber
+            if (selNum != null) {
+                LocationState.contacts[selNum]?.lastLocation?.let { partnerLocation = it }
+            }
             partnerMessage = LocationState.partnerMessage
-            chatMessages = LocationState.chatMessages.toList()
+            contacts = LocationState.contactList
+            if (selectedContactNumber == null && contacts.isNotEmpty()) {
+                selectedContactNumber = contacts.first().number
+                LocationState.selectedContactNumber = selectedContactNumber
+            }
+            val msgTarget = chattingWith ?: selectedContactNumber
+            if (msgTarget != null) {
+                val c = LocationState.contacts[msgTarget]
+                chatMessages = c?.messages?.toList() ?: emptyList()
+            }
+            if (chattingWith != null && !LocationState.contacts.containsKey(chattingWith)) {
+                chattingWith = null
+            }
             delay(1000)
         }
     }
 
     val hasUserLocation = userLocation.latitude != 0.0 || userLocation.longitude != 0.0
 
+    fun handleSaveConfig(e1: String, c1: Color, num: String) {
+        myEmoji = e1; myColorInt = c1.toArgb(); myNumber = num
+        prefs.edit().putString("my_emoji", e1).putInt("my_color", c1.toArgb())
+            .putString("my_number", num).apply()
+        LocationState.myNumber = num
+        saveContactsPrefs()
+        showConfig = false
+    }
+
+    fun handleAddContact(num: String, emoji: String, color: Color) {
+        val c = LocationState.getOrCreateContact(num)
+        c.emoji = emoji
+        c.colorArgb = color.toArgb()
+        if (selectedContactNumber == null) {
+            selectedContactNumber = num
+            LocationState.selectedContactNumber = num
+        }
+        saveContactsPrefs()
+        showAddContact = false
+    }
+
+    fun handleRemoveContact(num: String) {
+        LocationState.contacts.remove(num)
+        if (selectedContactNumber == num) {
+            selectedContactNumber = LocationState.contacts.keys.firstOrNull()
+            LocationState.selectedContactNumber = selectedContactNumber
+        }
+        if (chattingWith == num) chattingWith = null
+        saveContactsPrefs()
+    }
+
     if (showConfig) {
         ConfigDialog(
             myEmoji = myEmoji, myColor = Color(myColorInt),
-            partnerEmoji = partnerEmoji, partnerColor = Color(partnerColorInt),
             myNumber = myNumber,
-            onSave = { e1, c1, e2, c2, num ->
-                myEmoji = e1; myColorInt = c1.toArgb(); partnerEmoji = e2; partnerColorInt = c2.toArgb()
-                myNumber = num
-                prefs.edit().putString("my_emoji", e1).putInt("my_color", c1.toArgb())
-                    .putString("partner_emoji", e2).putInt("partner_color", c2.toArgb())
-                    .putString("my_number", num).apply()
-                LocationState.myNumber = num
-                showConfig = false
-            },
+            onSave = ::handleSaveConfig,
             onDismiss = { showConfig = false }
+        )
+    }
+
+    if (showAddContact) {
+        AddContactDialog(
+            onAdd = ::handleAddContact,
+            onDismiss = { showAddContact = false }
         )
     }
 
@@ -716,10 +1030,10 @@ fun MainScreen() {
                     label = { Text("Mapa") }
                 )
                 NavigationBarItem(
-                    selected = currentScreen == AppScreen.CHAT,
-                    onClick = { currentScreen = AppScreen.CHAT },
+                    selected = currentScreen == AppScreen.CONTACTS,
+                    onClick = { currentScreen = AppScreen.CONTACTS },
                     icon = { Icon(Icons.AutoMirrored.Filled.Chat, null) },
-                    label = { Text("Chat") }
+                    label = { Text("Contatos") }
                 )
             }
         }
@@ -728,42 +1042,92 @@ fun MainScreen() {
             AppScreen.MAP -> MapContent(
                 padding = padding,
                 userLocation = userLocation,
-                partnerLocation = partnerLocation,
-                partnerMessage = partnerMessage,
-                partnerEmoji = partnerEmoji,
-                partnerColorInt = partnerColorInt,
-                myEmoji = myEmoji,
-                myColorInt = myColorInt,
-                partnerNumber = partnerNumber,
-                onPartnerNumberChange = {
-                    partnerNumber = it
-                    prefs.edit().putString("partner_number", it).apply()
-                    LocationState.partnerNumber = it
+                contacts = contacts,
+                selectedContactNumber = selectedContactNumber,
+                incomingMessage = partnerMessage,
+                onDismissMessage = { partnerMessage = null; LocationState.partnerMessage = null },
+                onSendViaSheet = { text, includeLocation, target ->
+                    sendSms(text.ifBlank { null },
+                        lat = if (includeLocation) LocationState.userLocation?.latitude else null,
+                        lng = if (includeLocation) LocationState.userLocation?.longitude else null,
+                        targetNumber = target)
+                    if (target != selectedContactNumber) {
+                        selectedContactNumber = target
+                        LocationState.selectedContactNumber = target
+                    }
                 },
-                onSendLocation = { msg ->
-                    val loc = LocationState.userLocation ?: return@MapContent
-                    sendSms(text = msg.ifBlank { null }, lat = loc.latitude, lng = loc.longitude)
-                },
-                onOpenMaps = {
-                    val loc = LocationState.userLocation ?: return@MapContent
-                    val partnerLoc = partnerLocation ?: return@MapContent
-                    val uri = Uri.parse("https://www.google.com/maps/dir/${loc.latitude},${loc.longitude}/${partnerLoc.latitude},${partnerLoc.longitude}")
-                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                }
             )
-            AppScreen.CHAT -> ChatScreen(
-                padding = padding,
-                messages = chatMessages,
-                partnerEmoji = partnerEmoji,
-                partnerColorInt = partnerColorInt,
-                myEmoji = myEmoji,
-                myColorInt = myColorInt,
-                hasLocation = hasUserLocation,
-                onSend = { text, includeLocation ->
-                    val loc = if (includeLocation) LocationState.userLocation else null
-                    sendSms(text = text.ifBlank { null }, lat = loc?.latitude, lng = loc?.longitude)
+            AppScreen.CONTACTS -> {
+                if (chattingWith != null) {
+                    val c = LocationState.contacts[chattingWith]
+                    ChatDetailScreen(
+                        messages = chatMessages,
+                        contact = c,
+                        padding = padding,
+                        hasLocation = hasUserLocation,
+                        onSend = { text, includeLocation ->
+                            val t = chattingWith
+                            if (t != null) {
+                                val loc = if (includeLocation) LocationState.userLocation else null
+                                sendSms(text.ifBlank { null }, lat = loc?.latitude, lng = loc?.longitude, targetNumber = t)
+                            }
+                        },
+                        onBack = { chattingWith = null }
+                    )
+                } else {
+                    ContactListScreen(
+                        contacts = contacts,
+                        selectedNumber = selectedContactNumber,
+                        padding = padding,
+                        onSelectContact = { num ->
+                            selectedContactNumber = num
+                            LocationState.selectedContactNumber = num
+                            chattingWith = num
+                        },
+                        onAddClick = { showAddContact = true }
+                    )
                 }
-            )
+            }
         }
     }
+}
+
+@Composable
+private fun AddContactDialog(
+    onAdd: (String, String, Color) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newNum by remember { mutableStateOf("") }
+    var newEmoji by remember { mutableStateOf("📍") }
+    var newColor by remember { mutableStateOf(Color(0xFF1565C0)) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Adicionar contato", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = newNum,
+                    onValueChange = { newNum = it },
+                    label = { Text("Número do contato") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Text("Ícone", style = MaterialTheme.typography.labelMedium)
+                EmojiRow(newEmoji, newColor) { newEmoji = it }
+                Text("Cor", style = MaterialTheme.typography.labelMedium)
+                ColorRow(newColor) { newColor = it }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAdd(newNum, newEmoji, newColor) },
+                enabled = newNum.isNotBlank()
+            ) { Text("Adicionar") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
